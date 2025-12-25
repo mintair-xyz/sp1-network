@@ -574,10 +574,15 @@ async fn download_s3_file_par(
 }
 
 async fn download_https_file(uri: &str) -> Result<Bytes> {
-    let client = reqwest::Client::new();
+    let timeout_secs = std::env::var("HTTPS_DOWNLOAD_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(100);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()?;
     let res = client
         .get(uri)
-        .timeout(Duration::from_secs(90))
         .send()
         .await
         .context("Failed to GET HTTPS URL")?;
@@ -590,12 +595,17 @@ async fn download_https_file(uri: &str) -> Result<Bytes> {
 
 #[allow(clippy::too_many_lines)]
 async fn download_https_file_par(uri: &str, concurrency: Option<usize>) -> Result<Bytes> {
+    let timeout_secs = std::env::var("HTTPS_DOWNLOAD_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(90);
     let concurrency = concurrency.unwrap_or(DEFAULT_CONCURRENCY);
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()?;
 
     let head_res = client
         .head(uri)
-        .timeout(Duration::from_secs(30))
         .send()
         .await
         .context("Failed to HEAD HTTPS URL")?;
@@ -641,9 +651,12 @@ async fn download_https_file_par(uri: &str, concurrency: Option<usize>) -> Resul
         let uri = uri.to_string();
         let tx = tx.clone();
         let chunk_group = chunk_group.to_vec();
+        let timeout_secs = timeout_secs;
 
         set.spawn(async move {
-            let client = reqwest::Client::new();
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(timeout_secs))
+                .build()?;
             for (index, start) in chunk_group {
                 let end = std::cmp::min(start + CHUNK_SIZE, size) - 1;
                 let range = format!("bytes={start}-{end}");
@@ -656,7 +669,6 @@ async fn download_https_file_par(uri: &str, concurrency: Option<usize>) -> Resul
                     match client
                         .get(&uri)
                         .header(reqwest::header::RANGE, &range)
-                        .timeout(Duration::from_secs(90))
                         .send()
                         .await
                     {
